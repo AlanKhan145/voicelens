@@ -1,0 +1,10 @@
+{
+  "type": "record",
+  "name": "PartialTranscript",
+  "namespace": "voice_lens.transcript",
+  "fields": [
+    { "name": "session_id", "type": "string" },
+    { "name": "text", "type": "string" },
+    { "name": "is_final", "type": "boolean" }
+  ]
+}

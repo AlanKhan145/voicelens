@@ -1,0 +1,11 @@
+{
+  "type": "record",
+  "name": "NlpResults",
+  "namespace": "voice_lens.nlp",
+  "fields": [
+    { "name": "session_id", "type": "string" },
+    { "name": "entities", "type": { "type": "array", "items": "string" } },
+    { "name": "keywords", "type": { "type": "array", "items": "string" } },
+    { "name": "sentiment", "type": "string" }
+  ]
+}

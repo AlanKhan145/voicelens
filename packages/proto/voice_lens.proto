@@ -1,0 +1,18 @@
+syntax = "proto3";
+
+package voice_lens;
+
+option java_package = "com.voicelens.grpc";
+
+message AudioChunk {
+  string session_id = 1;
+  int64 chunk_index = 2;
+  bytes data = 3;
+}
+
+message TranscriptSegment {
+  float start = 1;
+  float end = 2;
+  string text = 3;
+  string speaker = 4;
+}

@@ -1,0 +1,29 @@
+# Prometheus scrape config for Voice Lens dev stack
+# Metrics ports: service_port + 1000 (e.g., api-gateway 8000 -> 9000)
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: "api-gateway"
+    static_configs:
+      - targets: ["voice-lens-api-gateway:9000"]
+  - job_name: "ingest"
+    static_configs:
+      - targets: ["voice-lens-ingest:9001"]
+  - job_name: "asr"
+    static_configs:
+      - targets: ["voice-lens-asr:9002"]
+  - job_name: "diarization"
+    static_configs:
+      - targets: ["voice-lens-diarization:9003"]
+  - job_name: "nlp"
+    static_configs:
+      - targets: ["voice-lens-nlp:9004"]
+  - job_name: "summary"
+    static_configs:
+      - targets: ["voice-lens-summary:9005"]
+  - job_name: "search"
+    static_configs:
+      - targets: ["voice-lens-search:9006"]

@@ -1,0 +1,2 @@
+# Embedding extractor - placeholder
+pass

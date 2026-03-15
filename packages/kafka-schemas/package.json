@@ -1,0 +1,6 @@
+{
+  "name": "@voice-lens/kafka-schemas",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Kafka Avro/JSON event schemas"
+}

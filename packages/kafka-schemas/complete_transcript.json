@@ -1,0 +1,9 @@
+{
+  "type": "record",
+  "name": "CompleteTranscript",
+  "namespace": "voice_lens.transcript",
+  "fields": [
+    { "name": "session_id", "type": "string" },
+    { "name": "segments", "type": { "type": "array", "items": "TranscriptSegment" } }
+  ]
+}

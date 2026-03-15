@@ -1,0 +1,16 @@
+# Voice Lens test dependencies
+pytest>=7.4.0
+pytest-asyncio>=0.21.0
+httpx>=0.25.0
+numpy>=1.26.0
+
+# Optional: for full integration tests
+testcontainers[postgres]>=4.0.0
+# testcontainers[kafka]  # if available
+# testcontainers[elasticsearch]  # if available
+
+# Optional: for speech fixture
+soundfile>=0.12.0
+
+# For running ASR/NLP unit tests (same as app deps)
+# Install from apps/asr-service, apps/nlp-service or use dev extras

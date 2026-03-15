@@ -1,0 +1,15 @@
+# Voice Lens - Cursor AI Rules
+
+## Negative Prompts (What NOT to do)
+- Do not use `any` type in TypeScript
+- Do not use synchronous I/O in Python services (use async/await)
+- Do not hardcode credentials or API keys
+- Do not skip type hints in Python
+- Do not use class components in React (functional only)
+- Do not bypass correlation_id in logging
+
+## Project Conventions
+- Follow PEP8 for Python
+- Use Pydantic v2 for all schemas
+- Use Zustand for client state, React Query for server state
+- All services must expose GET /health

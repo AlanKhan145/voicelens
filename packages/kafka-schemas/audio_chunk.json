@@ -1,0 +1,10 @@
+{
+  "type": "record",
+  "name": "AudioChunk",
+  "namespace": "voice_lens.audio",
+  "fields": [
+    { "name": "session_id", "type": "string" },
+    { "name": "chunk_index", "type": "long" },
+    { "name": "data", "type": "bytes" }
+  ]
+}

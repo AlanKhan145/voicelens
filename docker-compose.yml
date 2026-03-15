@@ -1,0 +1,346 @@
+version: "3.8"
+
+networks:
+  voice-lens-network:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  es_data:
+  redis_data:
+  minio_data:
+  kafka_data:
+  asr_models:
+
+services:
+  # ─── INFRASTRUCTURE ───
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: voice-lens-postgres
+    networks:
+      - voice-lens-network
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: voicelens
+      POSTGRES_PASSWORD: voicelens_dev
+      POSTGRES_DB: voice_lens
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infra/docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U voicelens -d voice_lens"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.11.0
+    container_name: voice-lens-elasticsearch
+    networks:
+      - voice-lens-network
+    ports:
+      - "9200:9200"
+      - "9300:9300"
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - ES_JAVA_OPTS=-Xms1g -Xmx1g
+    volumes:
+      - es_data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9200/_cluster/health || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: voice-lens-redis
+    networks:
+      - voice-lens-network
+    ports:
+      - "6379:6379"
+    command: redis-server --maxmemory 512mb --maxmemory-policy allkeys-lru --appendonly yes
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    container_name: voice-lens-zookeeper
+    networks:
+      - voice-lens-network
+    ports:
+      - "2181:2181"
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    healthcheck:
+      test: ["CMD", "nc", "-z", "localhost", "2181"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    container_name: voice-lens-kafka
+    networks:
+      - voice-lens-network
+    ports:
+      - "9092:9092"
+      - "9101:9101"
+    depends_on:
+      zookeeper:
+        condition: service_healthy
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD", "kafka-topics", "--bootstrap-server", "localhost:9092", "--list"]
+      interval: 10s
+      timeout: 10s
+      retries: 5
+
+  kafka-init:
+    image: confluentinc/cp-kafka:7.5.0
+    container_name: voice-lens-kafka-init
+    networks:
+      - voice-lens-network
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        for topic in audio.raw transcript.partial transcript.complete transcript.diarized nlp.results jobs.upload notifications summary.complete; do
+          kafka-topics --create --if-not-exists --bootstrap-server kafka:29092 \
+            --partitions 12 --replication-factor 1 \
+            --config retention.ms=604800000 --topic "$$topic" || true
+        done
+        echo "Kafka topics initialized"
+
+  minio:
+    image: minio/minio:latest
+    container_name: voice-lens-minio
+    networks:
+      - voice-lens-network
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin123
+    volumes:
+      - minio_data:/data
+
+  minio-init:
+    image: minio/mc:latest
+    container_name: voice-lens-minio-init
+    networks:
+      - voice-lens-network
+    depends_on:
+      - minio
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        echo "Waiting for MinIO..."
+        for i in 1 2 3 4 5 6 7 8 9 10; do
+          if mc alias set myminio http://minio:9000 minioadmin minioadmin123 2>/dev/null; then
+            mc mb myminio/voice-lens-audio --ignore-existing || true
+            mc mb myminio/voice-lens-transcripts --ignore-existing || true
+            echo "MinIO buckets initialized"
+            exit 0
+          fi
+          sleep 2
+        done
+        echo "MinIO init timeout"
+        exit 1
+
+  # ─── APPLICATION SERVICES ───
+
+  voice-lens-web:
+    build: ./apps/web
+    container_name: voice-lens-web
+    networks:
+      - voice-lens-network
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./apps/web/src:/app/src
+    environment:
+      VITE_API_URL: ${VITE_API_URL:-http://localhost:8000}
+      VITE_WS_URL: ${VITE_WS_URL:-ws://localhost:8000/ws}
+    command: npm run dev -- --port 3000 --host 0.0.0.0
+    depends_on:
+      voice-lens-api-gateway:
+        condition: service_healthy
+
+  voice-lens-api-gateway:
+    build: ./apps/api-gateway
+    container_name: voice-lens-api-gateway
+    networks:
+      - voice-lens-network
+    ports:
+      - "8000:8000"
+      - "9000:9000"
+    volumes:
+      - ./apps/api-gateway:/app
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://voicelens:voicelens_dev@postgres:5432/voice_lens}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:29092}
+    command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  voice-lens-ingest:
+    build: ./apps/ingest-service
+    container_name: voice-lens-ingest
+    networks:
+      - voice-lens-network
+    ports:
+      - "8001:8001"
+      - "9001:9001"
+    volumes:
+      - ./apps/ingest-service:/app
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:29092}
+      MINIO_ENDPOINT: ${MINIO_ENDPOINT:-minio:9000}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-minioadmin}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-minioadmin123}
+    command: uvicorn main:app --host 0.0.0.0 --port 8001 --reload
+    depends_on:
+      kafka:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+
+  voice-lens-asr:
+    build: ./apps/asr-service
+    container_name: voice-lens-asr
+    networks:
+      - voice-lens-network
+    ports:
+      - "8002:8002"
+      - "9002:9002"
+    volumes:
+      - ./apps/asr-service:/app
+      - asr_models:/app/models
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:29092}
+    command: uvicorn main:app --host 0.0.0.0 --port 8002 --reload
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  voice-lens-diarization:
+    build: ./apps/diarization-service
+    container_name: voice-lens-diarization
+    networks:
+      - voice-lens-network
+    ports:
+      - "8003:8003"
+      - "9003:9003"
+    volumes:
+      - ./apps/diarization-service:/app
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:29092}
+    command: uvicorn main:app --host 0.0.0.0 --port 8003 --reload
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  voice-lens-nlp:
+    build: ./apps/nlp-service
+    container_name: voice-lens-nlp
+    networks:
+      - voice-lens-network
+    ports:
+      - "8004:8004"
+      - "9004:9004"
+    volumes:
+      - ./apps/nlp-service:/app
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:29092}
+      ELASTICSEARCH_URL: ${ELASTICSEARCH_URL:-http://elasticsearch:9200}
+    command: uvicorn main:app --host 0.0.0.0 --port 8004 --reload
+    depends_on:
+      kafka:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+
+  voice-lens-summary:
+    build: ./apps/summary-service
+    container_name: voice-lens-summary
+    networks:
+      - voice-lens-network
+    ports:
+      - "8005:8005"
+      - "9005:9005"
+    volumes:
+      - ./apps/summary-service:/app
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:29092}
+      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://voicelens:voicelens_dev@postgres:5432/voice_lens}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    command: uvicorn main:app --host 0.0.0.0 --port 8005 --reload
+    depends_on:
+      kafka:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+
+  voice-lens-search:
+    build: ./apps/search-service
+    container_name: voice-lens-search
+    networks:
+      - voice-lens-network
+    ports:
+      - "8006:8006"
+      - "9006:9006"
+    volumes:
+      - ./apps/search-service:/app
+    environment:
+      ELASTICSEARCH_URL: ${ELASTICSEARCH_URL:-http://elasticsearch:9200}
+    command: uvicorn main:app --host 0.0.0.0 --port 8006 --reload
+    depends_on:
+      elasticsearch:
+        condition: service_healthy

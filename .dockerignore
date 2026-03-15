@@ -1,0 +1,12 @@
+node_modules
+.git
+.env
+.env.*
+*.log
+.turbo
+dist
+__pycache__
+*.pyc
+.pytest_cache
+.coverage
+htmlcov
